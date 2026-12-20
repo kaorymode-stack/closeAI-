@@ -1,0 +1,150 @@
+name: closeAI Android
+
+on:
+  push:
+    branches:
+      - main
+      - master
+
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+
+  build:
+
+    name: Build closeAI and Console
+
+    runs-on: ubuntu-24.04
+
+    timeout-minutes: 35
+
+    steps:
+
+      - name: Checkout repository
+
+        uses: actions/checkout@v4
+
+      - name: Setup Java 17
+
+        uses: actions/setup-java@v4
+
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Install Android SDK
+
+        shell: bash
+
+        run: |
+          set -euo pipefail
+
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+            "platforms;android-35" \
+            "build-tools;34.0.0" \
+            "build-tools;35.0.0"
+
+      - name: Setup Gradle
+
+        uses: gradle/actions/setup-gradle@v4
+
+        with:
+          gradle-version: "8.9"
+
+      - name: Verify project files
+
+        shell: bash
+
+        run: |
+          set -euo pipefail
+
+          test -f settings.gradle.kts
+          test -f build.gradle.kts
+          test -f app/build.gradle.kts
+          test -f app/src/main/AndroidManifest.xml
+
+          BASE=app/src/main/java/ai/close/mobile
+
+          for name in \
+            MainActivity \
+            Design \
+            ChatScreen \
+            AccountScreen \
+            SettingsScreen \
+            ConsoleScreen \
+            CloseApi
+          do
+            test -s "$BASE/$name.kt"
+            echo "$name.kt"
+            wc -l "$BASE/$name.kt"
+            tail -n 3 "$BASE/$name.kt"
+          done
+
+          test -s app/src/main/res/drawable/close_icon.xml
+
+      - name: Build Android applications
+
+        shell: bash
+
+        run: |
+          set -euo pipefail
+
+          gradle \
+            :app:assembleClientDebug \
+            :app:assembleConsoleDebug \
+            --stacktrace \
+            --console=plain \
+            --no-daemon
+
+      - name: Prepare APK files
+
+        shell: bash
+
+        run: |
+          set -euo pipefail
+
+          mkdir -p output
+
+          CLIENT=app/build/outputs/apk/client/debug/app-client-debug.apk
+
+          CONSOLE=app/build/outputs/apk/console/debug/app-console-debug.apk
+
+          test -s "$CLIENT"
+          test -s "$CONSOLE"
+
+          cp "$CLIENT" output/closeAI-1.0.apk
+
+          cp "$CONSOLE" output/closeAI-Console-1.0.apk
+
+          SIGNER="$ANDROID_HOME/build-tools/35.0.0/apksigner"
+
+          "$SIGNER" verify --verbose output/closeAI-1.0.apk
+
+          "$SIGNER" verify --verbose output/closeAI-Console-1.0.apk
+
+          sha256sum output/*.apk
+
+          ls -lh output/
+
+      - name: Upload closeAI
+
+        uses: actions/upload-artifact@v4
+
+        with:
+          name: closeAI-1.0
+          path: output/closeAI-1.0.apk
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload closeAI Console
+
+        uses: actions/upload-artifact@v4
+
+        with:
+          name: closeAI-Console-1.0
+          path: output/closeAI-Console-1.0.apk
+          if-no-files-found: error
+          retention-days: 30
