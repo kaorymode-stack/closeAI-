@@ -1,0 +1,94 @@
+name: closeAI Backend
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    name: Deploy closeAI API
+
+    runs-on: ubuntu-24.04
+
+    timeout-minutes: 15
+
+    steps:
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Verify backend files
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          test -s backend/worker.js
+          test -s backend/wrangler.toml
+
+          echo "Worker file:"
+          wc -l backend/worker.js
+
+          echo "Checking JavaScript syntax"
+
+          node --input-type=module --check < backend/worker.js
+
+          echo "Syntax check completed"
+
+      - name: Install Wrangler
+        working-directory: backend
+        run: |
+          npm install --no-save wrangler@4
+
+      - name: Verify Cloudflare configuration
+        working-directory: backend
+        run: |
+          npx wrangler deploy --dry-run
+
+      - name: Deploy closeAI Worker
+        working-directory: backend
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+
+          test -n "$CLOUDFLARE_API_TOKEN"
+          test -n "$CLOUDFLARE_ACCOUNT_ID"
+
+          npx wrangler deploy
+
+      - name: Verify closeAI server
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          for i in 1 2 3 4 5; do
+
+            if curl -fsS \
+              --max-time 15 \
+              "https://closeai-api.endomute.workers.dev/health" \
+              -o health.json; then
+
+              cat health.json
+
+              if jq -e \
+                '.service == "closeAI" and .version == "1.1.0"' \
+                health.json; then
+
+                echo "closeAI server verified"
+                exit 0
+              fi
+            fi
+
+            sleep 5
+          done
+
+          echo "Server verification failed"
+          exit 1
